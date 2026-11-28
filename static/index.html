@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SQLite 資料查詢系統</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main id="login-view" class="login-wrapper">
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="login-header">
+        <span class="badge badge-readonly">SQLite 查詢與匯入系統</span>
+        <h1 id="login-title">SQLite 資料查詢入口</h1>
+        <p class="subtitle">請登入帳號以檢視或匯入資料</p>
+      </div>
+
+      <form id="login-form" class="login-form" novalidate>
+        <div class="form-group">
+          <label for="username">帳號</label>
+          <input id="username" name="username" type="text" autocomplete="username" placeholder="請輸入帳號" required>
+        </div>
+        <div class="form-group">
+          <label for="password">密碼</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="請輸入密碼" required>
+        </div>
+        <div id="login-error" class="alert-error hidden" role="alert"></div>
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">登入查詢系統</button>
+      </form>
+
+      <div class="demo-box">
+        <div class="demo-title">預設測試帳號</div>
+        <ul class="demo-list">
+          <li>管理員帳號：<code>admin</code> / <code>admin123</code>（查詢 + 匯入）</li>
+          <li>資料匯入員：<code>importer</code> / <code>import123</code>（查詢 + 匯入 Excel）</li>
+          <li>一般查詢員：<code>viewer</code> / <code>viewer123</code>（僅唯讀查詢）</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-group">
+          <button id="home-brand-btn" type="button" class="brand-btn" title="回到查詢首頁">SQLite 資料查詢系統</button>
+          <span id="mode-badge" class="badge badge-readonly">唯讀查詢模式</span>
+        </div>
+        <div class="user-group">
+          <button id="home-btn" type="button" class="btn btn-secondary btn-sm">回查詢首頁</button>
+          <button id="ai-nav-btn" type="button" class="btn btn-secondary btn-sm">AI 智慧分析</button>
+          <button id="import-nav-btn" type="button" class="btn btn-primary btn-sm hidden">Excel 資料匯入</button>
+          <span id="user-display" class="user-pill"></span>
+          <button id="logout-btn" type="button" class="btn btn-secondary btn-sm">登出</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <section id="search-view" aria-label="查詢首頁">
+        <nav id="dataset-tabs" class="tabs" aria-label="資料表切換"></nav>
+
+        <section id="kpi-grid" class="kpi-grid" aria-label="資料摘要"></section>
+
+        <section class="panel search-panel">
+          <div class="search-panel-header">
+            <h2 id="search-panel-title">條件查詢</h2>
+            <p class="search-panel-desc">選擇資料表並輸入查詢條件，按下「開始查詢」檢視符合的資料列表。</p>
+          </div>
+
+          <form id="search-form" class="search-form-grid" novalidate>
+            <div class="form-group search-keyword-field">
+              <label for="search-input">關鍵字搜尋</label>
+              <input id="search-input" type="search" placeholder="輸入關鍵字搜尋...">
+            </div>
+
+            <div id="filter-1-group" class="form-group">
+              <label id="filter-1-label" for="filter-1">分類</label>
+              <select id="filter-1"></select>
+            </div>
+
+            <div id="filter-2-group" class="form-group">
+              <label id="filter-2-label" for="filter-2">狀態</label>
+              <select id="filter-2"></select>
+            </div>
+
+            <div class="search-actions">
+              <button id="search-submit-btn" type="submit" class="btn btn-primary">開始查詢</button>
+              <button id="view-all-btn" type="button" class="btn btn-secondary">檢視全部資料</button>
+              <button id="clear-form-btn" type="button" class="btn btn-ghost">清除條件</button>
+            </div>
+          </form>
+
+          <div id="search-error" class="alert-error hidden" role="alert"></div>
+        </section>
+      </section>
+
+      <section id="results-view" class="panel hidden" aria-label="查詢結果">
+        <div class="results-topbar">
+          <div class="results-actions">
+            <button id="back-to-search-btn" type="button" class="btn btn-primary btn-sm">← 返回重新搜尋</button>
+            <button id="reset-to-search-btn" type="button" class="btn btn-secondary btn-sm">清除並重新搜尋</button>
+          </div>
+          <div id="active-criteria" class="criteria-chips" aria-label="目前查詢條件"></div>
+        </div>
+
+        <div id="table-error" class="alert-error results-error hidden" role="alert"></div>
+
+        <div class="table-wrap">
+          <table id="data-table">
+            <thead id="table-head"></thead>
+            <tbody id="table-body"></tbody>
+          </table>
+        </div>
+
+        <div id="empty-state" class="empty-state hidden">
+          <p class="empty-text">查無符合條件的資料</p>
+          <button id="empty-back-btn" type="button" class="btn btn-secondary btn-sm">返回重新搜尋</button>
+        </div>
+
+        <div id="pagination-bar" class="pagination-bar">
+          <div id="pagination-info" class="pagination-info"></div>
+          <div class="pagination-controls">
+            <button id="prev-page-btn" type="button" class="btn btn-secondary btn-sm">上一頁</button>
+            <span id="page-indicator" class="page-indicator"></span>
+            <button id="next-page-btn" type="button" class="btn btn-secondary btn-sm">下一頁</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="import-view" class="hidden" aria-label="Excel 資料匯入">
+        <div class="import-header-bar">
+          <div>
+            <h2 class="section-heading">Excel / CSV 自動分析與匯入</h2>
+            <p class="section-subtitle">上傳 `.xlsx` 或 `.csv` 檔案後系統將自動辨識欄位型別與統計摘要，確認後寫入 SQLite 資料庫。</p>
+          </div>
+          <button id="import-back-home-btn" type="button" class="btn btn-secondary btn-sm">← 回到查詢首頁</button>
+        </div>
+
+        <section class="panel import-upload-panel">
+          <div class="upload-row">
+            <div class="form-group upload-input-group">
+              <label for="import-file-input">選擇一個或多個 Excel (.xlsx)／CSV (.csv) 檔案（支援批次匯入，同格式自動合併為同一 .db；單檔上限 10 MB）</label>
+              <input id="import-file-input" type="file" accept=".xlsx,.csv" multiple>
+              <div id="import-file-label" class="file-hint">尚未選擇檔案</div>
+            </div>
+            <button id="import-analyze-btn" type="button" class="btn btn-primary">上傳並自動分析</button>
+          </div>
+          <label class="checkbox-row">
+            <input id="import-use-ai" type="checkbox" checked>
+            <span>使用本機 AGY AI 自動分析欄位說明、建議索引與獨立資料庫名稱（`.db`）</span>
+          </label>
+          <div class="form-group import-model-row">
+            <label for="import-ai-model-select">匯入分析使用的 AI 模型</label>
+            <select id="import-ai-model-select" aria-label="匯入分析 AI 模型"></select>
+          </div>
+
+          <div id="import-error" class="alert-error hidden" role="alert"></div>
+          <div id="import-success" class="alert-success hidden" role="status">
+            <span id="import-success-text"></span>
+            <button id="import-goto-btn" type="button" class="btn btn-primary btn-sm">立即前往查詢此資料表</button>
+          </div>
+        </section>
+
+        <section id="import-duplicates-panel" class="panel import-duplicates-panel hidden">
+          <div class="analysis-topbar">
+            <div>
+              <h3>已自動略過的重複資料明細</h3>
+              <span id="import-duplicates-count" class="badge badge-warning"></span>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>來源檔案</th>
+                  <th>工作表</th>
+                  <th class="num">原始列號</th>
+                  <th>重複原因</th>
+                  <th>資料內容預覽</th>
+                </tr>
+              </thead>
+              <tbody id="import-duplicates-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="batch-plan-panel" class="panel batch-plan-panel hidden">
+          <div class="analysis-topbar">
+            <div>
+              <h3>批次匯入規劃（同格式檔案自動合併為單一 .db 並去重）</h3>
+              <span id="batch-plan-badge" class="badge badge-readonly"></span>
+            </div>
+          </div>
+          <div id="batch-groups-container" class="batch-groups-container"></div>
+          <div class="commit-bar">
+            <div class="commit-actions">
+              <button id="batch-commit-btn" type="button" class="btn btn-primary">確認批次寫入 SQLite（含自動備份）</button>
+              <button id="batch-cancel-btn" type="button" class="btn btn-secondary">取消重選</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="import-analysis-panel" class="panel import-analysis-panel hidden">
+          <div class="analysis-topbar">
+            <div>
+              <h3 id="analysis-filename-title">分析結果</h3>
+              <span id="analysis-match-badge" class="badge badge-success hidden"></span>
+            </div>
+            <div class="sheet-select-group">
+              <label for="import-sheet-select">選擇工作表：</label>
+              <select id="import-sheet-select"></select>
+            </div>
+          </div>
+
+          <div id="import-kpi-grid" class="kpi-grid import-kpis"></div>
+
+          <div id="import-prev-dup-warn" class="alert-warning hidden" role="status"></div>
+
+          <div id="import-ai-card" class="import-ai-card hidden">
+            <div class="import-ai-header">
+              <div class="criteria-chips">
+                <span class="badge badge-readonly">AGY AI 架構建議</span>
+                <span id="import-ai-domain" class="criteria-chip criteria-chip-primary hidden"></span>
+                <span id="import-ai-elapsed" class="criteria-chip hidden"></span>
+                <span id="import-ai-model-chip" class="criteria-chip hidden"></span>
+              </div>
+              <button id="import-reanalyze-ai-btn" type="button" class="btn btn-secondary btn-sm">重新以 AI 分析</button>
+            </div>
+            <div id="import-ai-loading" class="ai-loading hidden">AGY AI 正在分析欄位語意與資料庫結構，請稍候...</div>
+            <div id="import-ai-error" class="alert-error hidden" role="alert"></div>
+            <p id="import-ai-summary" class="import-ai-summary hidden"></p>
+            <div id="import-ai-indexes" class="criteria-chips hidden"></div>
+          </div>
+
+          <div class="analysis-block">
+            <h4>欄位自動分析結果（可手動調整存入型別）</h4>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>欄位名稱</th>
+                    <th>資料庫型別</th>
+                    <th class="num">有效筆數</th>
+                    <th class="num">空值數</th>
+                    <th class="num">不重複數</th>
+                    <th>統計摘要與範例值</th>
+                    <th>AI 欄位說明</th>
+                  </tr>
+                </thead>
+                <tbody id="import-profile-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="analysis-block">
+            <h4>資料預覽（前 8 筆）</h4>
+            <div class="table-wrap">
+              <table>
+                <thead id="import-preview-head"></thead>
+                <tbody id="import-preview-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="commit-bar">
+            <div class="commit-fields">
+              <div class="form-group">
+                <label for="import-target-mode">寫入方式</label>
+                <select id="import-target-mode">
+                  <option value="new_table">建立新的自訂資料表</option>
+                  <option value="append_products">匯入／更新至「商品庫存」</option>
+                  <option value="append_customers">匯入／更新至「客戶資料」</option>
+                </select>
+              </div>
+              <div id="import-display-name-group" class="form-group">
+                <label for="import-display-name">資料表顯示名稱</label>
+                <input id="import-display-name" type="text" placeholder="例如：2026 銷售明細">
+              </div>
+              <div id="import-db-mode-group" class="form-group">
+                <label for="import-db-mode">資料庫儲存方式</label>
+                <select id="import-db-mode">
+                  <option value="separate_db">建立獨立 SQLite 資料庫檔案（databases/*.db）</option>
+                  <option value="main_db">存入主資料庫（data.db）</option>
+                </select>
+              </div>
+              <div id="import-db-name-group" class="form-group">
+                <label for="import-db-name">獨立資料庫檔名（自動加上 .db）</label>
+                <input id="import-db-name" type="text" placeholder="例如：sales_2026（限英數字、底線與連字號）">
+              </div>
+              <div class="form-group">
+                <label for="import-dedupe-mode">重複資料處理方式</label>
+                <select id="import-dedupe-mode">
+                  <option value="skip">自動略過重複資料（並顯示明細）</option>
+                  <option value="overwrite">覆蓋更新既有資料（僅內建主鍵表）</option>
+                  <option value="keep_all">全部保留不去重</option>
+                </select>
+              </div>
+            </div>
+            <div class="commit-actions">
+              <button id="import-commit-btn" type="button" class="btn btn-primary">確認存入 SQLite 資料庫</button>
+              <button id="import-cancel-btn" type="button" class="btn btn-secondary">取消重選</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel imported-list-panel">
+          <div class="analysis-topbar">
+            <h3>已匯入的 SQLite 自訂資料表</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>顯示名稱</th>
+                  <th>資料庫檔案</th>
+                  <th>來源檔案</th>
+                  <th>工作表</th>
+                  <th class="num">資料筆數</th>
+                  <th>匯入帳號</th>
+                  <th>建立時間</th>
+                  <th>操作</th>
+                </tr>
+              </thead>
+              <tbody id="imported-list-body"></tbody>
+            </table>
+          </div>
+          <div id="imported-empty" class="empty-state hidden">目前尚未匯入任何自訂資料表</div>
+        </section>
+
+        <section id="backup-history-panel" class="panel imported-list-panel">
+          <div class="analysis-topbar">
+            <h3>自動備份紀錄（原始檔案 ＋ SQLite `.db` 快照）</h3>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>匯入時間</th>
+                  <th>來源檔案</th>
+                  <th>目標資料表／資料庫</th>
+                  <th class="num">新增／略過重複</th>
+                  <th>備份下載</th>
+                </tr>
+              </thead>
+              <tbody id="backup-history-body"></tbody>
+            </table>
+          </div>
+          <div id="backup-history-empty" class="empty-state hidden">尚無匯入備份紀錄</div>
+        </section>
+      </section>
+
+      <section id="ai-view" class="hidden" aria-label="AGY AI 資料分析">
+        <div class="import-header-bar">
+          <div>
+            <h2 class="section-heading">AGY AI 智慧資料分析</h2>
+            <p class="section-subtitle">透過本機 Antigravity CLI（agy）讀取 SQLite 唯讀資料並回答您的分析問題。</p>
+          </div>
+          <button id="ai-back-home-btn" type="button" class="btn btn-secondary btn-sm">← 回到查詢首頁</button>
+        </div>
+
+        <div id="ai-status-banner" class="ai-status-banner">正在檢查本機 AGY 連線狀態...</div>
+
+        <section class="panel ai-ask-panel">
+          <form id="ai-form" class="ai-form" novalidate>
+            <div class="ai-form-row">
+              <div class="form-group">
+                <label for="ai-dataset-select">選擇要分析的資料表</label>
+                <select id="ai-dataset-select"></select>
+              </div>
+              <div class="form-group">
+                <label for="ai-model-select">選擇 AI 模型</label>
+                <select id="ai-model-select"></select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label>快速提問範例</label>
+              <div class="ai-quick-row">
+                <button type="button" class="btn btn-secondary btn-sm ai-quick-btn" data-prompt="幫我整理這份資料的重點摘要與異常提醒">重點摘要與異常提醒</button>
+                <button type="button" class="btn btn-secondary btn-sm ai-quick-btn" data-prompt="統計各分類或區域的筆數與數值排名">分類／區域統計排名</button>
+                <button type="button" class="btn btn-secondary btn-sm ai-quick-btn" data-prompt="找出數值最高與最低的前 3 筆並說明">最高與最低前 3 筆</button>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="ai-question-input">輸入分析問題</label>
+              <textarea id="ai-question-input" rows="3" maxlength="1000" placeholder="例如：請列出台北區的銷售紀錄並計算總數量與平均單價"></textarea>
+            </div>
+
+            <div class="search-actions">
+              <button id="ai-submit-btn" type="submit" class="btn btn-primary">送出給 AGY 分析</button>
+              <button id="ai-clear-btn" type="button" class="btn btn-ghost">清除問題</button>
+            </div>
+          </form>
+
+          <div id="ai-loading" class="ai-loading hidden">AGY 正在分析 SQLite 資料，請稍候...</div>
+          <div id="ai-error" class="alert-error hidden" role="alert"></div>
+        </section>
+
+        <section id="ai-result-card" class="panel ai-result-panel hidden">
+          <div class="analysis-topbar">
+            <div class="criteria-chips">
+              <span id="ai-result-dataset" class="criteria-chip criteria-chip-primary"></span>
+              <span id="ai-result-meta" class="criteria-chip"></span>
+            </div>
+            <span class="badge badge-readonly">本機 AGY 產出</span>
+          </div>
+          <div id="ai-answer-body" class="ai-answer-body"></div>
+        </section>
+
+        <section id="ai-history-section" class="panel ai-history-panel hidden">
+          <div class="analysis-topbar">
+            <h3>本次對話紀錄</h3>
+          </div>
+          <div id="ai-history-list" class="ai-history-list"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <div id="detail-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title">資料明細</h2>
+        <button id="modal-close-btn" type="button" class="btn-icon" aria-label="關閉視窗">&times;</button>
+      </div>
+      <dl id="modal-body" class="detail-list"></dl>
+      <div class="modal-footer">
+        <button id="modal-done-btn" type="button" class="btn btn-primary btn-sm">關閉</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

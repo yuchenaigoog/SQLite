@@ -1,0 +1,13 @@
+# macOS 與 Python 暫存檔
+.DS_Store
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# 資料庫與自動備份（含匯入資料與登入紀錄，預設排除避免上傳至 GitHub）
+# 若您在私人（Private）倉庫中想要連同現有資料與備份一起同步，可移除以下三行：
+data.db
+databases/
+backups/
