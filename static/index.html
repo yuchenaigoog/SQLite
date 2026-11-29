@@ -28,6 +28,26 @@
         <button id="login-submit" type="submit" class="btn btn-primary btn-full">登入查詢系統</button>
       </form>
 
+      <button id="signup-toggle" type="button" class="btn btn-secondary btn-full signup-toggle">建立新帳號</button>
+      <form id="register-form" class="login-form hidden" novalidate>
+        <div class="form-group">
+          <label for="register-username">帳號</label>
+          <input id="register-username" type="text" minlength="3" maxlength="32" autocomplete="username" required>
+        </div>
+        <div class="form-group">
+          <label for="register-display-name">顯示名稱</label>
+          <input id="register-display-name" type="text" maxlength="80" autocomplete="name">
+        </div>
+        <div class="form-group">
+          <label for="register-password">密碼（至少 8 個字元）</label>
+          <input id="register-password" type="password" minlength="8" maxlength="256" autocomplete="new-password" required>
+        </div>
+        <div id="register-error" class="alert-error hidden" role="alert"></div>
+        <div id="register-success" class="alert-success hidden" role="status"></div>
+        <button id="register-submit" type="submit" class="btn btn-primary btn-full">建立查詢帳號</button>
+        <button id="register-cancel" type="button" class="btn btn-ghost btn-full">返回登入</button>
+      </form>
+
       <div class="demo-box">
         <div class="demo-title">預設測試帳號</div>
         <ul class="demo-list">
@@ -50,6 +70,7 @@
           <button id="home-btn" type="button" class="btn btn-secondary btn-sm">回查詢首頁</button>
           <button id="ai-nav-btn" type="button" class="btn btn-secondary btn-sm">AI 智慧分析</button>
           <button id="import-nav-btn" type="button" class="btn btn-primary btn-sm hidden">Excel 資料匯入</button>
+          <button id="users-nav-btn" type="button" class="btn btn-secondary btn-sm hidden">使用者帳號</button>
           <span id="user-display" class="user-pill"></span>
           <button id="logout-btn" type="button" class="btn btn-secondary btn-sm">登出</button>
         </div>
@@ -92,6 +113,59 @@
           </form>
 
           <div id="search-error" class="alert-error hidden" role="alert"></div>
+        </section>
+      </section>
+
+      <section id="users-view" class="hidden" aria-label="使用者帳號管理">
+        <div class="import-header-bar">
+          <div>
+            <h2 class="section-heading">使用者帳號管理</h2>
+            <p class="section-subtitle">建立帳號、設定角色，並指定各帳號使用的 Gemini 模型。</p>
+          </div>
+          <button id="users-back-home-btn" type="button" class="btn btn-secondary btn-sm">← 回到查詢首頁</button>
+        </div>
+        <section class="panel user-admin-panel">
+          <h3>建立帳號</h3>
+          <form id="admin-create-user-form" class="user-admin-form" novalidate>
+            <div class="form-group">
+              <label for="admin-new-username">帳號</label>
+              <input id="admin-new-username" type="text" minlength="3" maxlength="32" required>
+            </div>
+            <div class="form-group">
+              <label for="admin-new-display-name">顯示名稱</label>
+              <input id="admin-new-display-name" type="text" maxlength="80">
+            </div>
+            <div class="form-group">
+              <label for="admin-new-password">初始密碼（至少 8 個字元）</label>
+              <input id="admin-new-password" type="password" minlength="8" maxlength="256" required>
+            </div>
+            <div class="form-group">
+              <label for="admin-new-role">角色</label>
+              <select id="admin-new-role">
+                <option value="viewer">查詢員</option>
+                <option value="importer">匯入員</option>
+                <option value="admin">管理員</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="admin-new-model">指定模型</label>
+              <select id="admin-new-model"></select>
+            </div>
+            <div class="user-admin-actions">
+              <div id="admin-user-message" class="form-message" role="status"></div>
+              <button id="admin-create-user-submit" type="submit" class="btn btn-primary">建立帳號</button>
+            </div>
+          </form>
+        </section>
+        <section class="panel user-admin-panel">
+          <h3>現有帳號</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>帳號</th><th>顯示名稱</th><th>角色</th><th>指定模型</th></tr></thead>
+              <tbody id="admin-users-body"></tbody>
+            </table>
+          </div>
+          <div id="admin-users-empty" class="empty-state hidden">目前沒有使用者帳號</div>
         </section>
       </section>
 
@@ -151,7 +225,7 @@
             <span>使用本機 AGY AI 自動分析欄位說明、建議索引與獨立資料庫名稱（`.db`）</span>
           </label>
           <div class="form-group import-model-row">
-            <label for="import-ai-model-select">匯入分析使用的 AI 模型</label>
+            <label for="import-ai-model-select">此帳號指定的匯入分析模型</label>
             <select id="import-ai-model-select" aria-label="匯入分析 AI 模型"></select>
           </div>
 
@@ -369,7 +443,7 @@
                 <select id="ai-dataset-select"></select>
               </div>
               <div class="form-group">
-                <label for="ai-model-select">選擇 AI 模型</label>
+                <label for="ai-model-select">此帳號指定的分析模型</label>
                 <select id="ai-model-select"></select>
               </div>
             </div>
@@ -404,8 +478,16 @@
               <span id="ai-result-dataset" class="criteria-chip criteria-chip-primary"></span>
               <span id="ai-result-meta" class="criteria-chip"></span>
             </div>
-            <span class="badge badge-readonly">本機 AGY 產出</span>
+            <div class="ai-result-actions">
+              <span class="badge badge-readonly">本機 AGY 產出</span>
+              <button id="ai-copy-answer-btn" type="button" class="btn btn-secondary btn-sm">複製回答</button>
+            </div>
           </div>
+          <div class="ai-result-question">
+            <span class="ai-result-question-label">你的問題</span>
+            <p id="ai-result-question"></p>
+          </div>
+          <div class="ai-answer-heading">分析結果</div>
           <div id="ai-answer-body" class="ai-answer-body"></div>
         </section>
 

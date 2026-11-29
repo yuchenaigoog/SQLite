@@ -78,6 +78,8 @@ const BUILTIN_DATASETS = {
 
 const state = {
   user: null,
+  adminUsers: [],
+  adminModels: [],
   mode: "search",
   dataset: "products",
   customDatasets: [],
@@ -99,12 +101,21 @@ const state = {
   batchGroupDrafts: {},
   lastCommittedDatasetKey: null,
   aiHistory: [],
+  latestAiAnswer: "",
 };
 
 const els = {
   loginView: document.getElementById("login-view"),
   appView: document.getElementById("app-view"),
   loginForm: document.getElementById("login-form"),
+  signupToggle: document.getElementById("signup-toggle"),
+  registerForm: document.getElementById("register-form"),
+  registerUsername: document.getElementById("register-username"),
+  registerDisplayName: document.getElementById("register-display-name"),
+  registerPassword: document.getElementById("register-password"),
+  registerError: document.getElementById("register-error"),
+  registerSuccess: document.getElementById("register-success"),
+  registerSubmit: document.getElementById("register-submit"),
   username: document.getElementById("username"),
   password: document.getElementById("password"),
   loginError: document.getElementById("login-error"),
@@ -114,12 +125,25 @@ const els = {
   homeBtn: document.getElementById("home-btn"),
   aiNavBtn: document.getElementById("ai-nav-btn"),
   importNavBtn: document.getElementById("import-nav-btn"),
+  usersNavBtn: document.getElementById("users-nav-btn"),
   userDisplay: document.getElementById("user-display"),
   logoutBtn: document.getElementById("logout-btn"),
   searchView: document.getElementById("search-view"),
   resultsView: document.getElementById("results-view"),
   importView: document.getElementById("import-view"),
   aiView: document.getElementById("ai-view"),
+  usersView: document.getElementById("users-view"),
+  usersBackHomeBtn: document.getElementById("users-back-home-btn"),
+  adminCreateUserForm: document.getElementById("admin-create-user-form"),
+  adminNewUsername: document.getElementById("admin-new-username"),
+  adminNewDisplayName: document.getElementById("admin-new-display-name"),
+  adminNewPassword: document.getElementById("admin-new-password"),
+  adminNewRole: document.getElementById("admin-new-role"),
+  adminNewModel: document.getElementById("admin-new-model"),
+  adminUserMessage: document.getElementById("admin-user-message"),
+  adminCreateUserSubmit: document.getElementById("admin-create-user-submit"),
+  adminUsersBody: document.getElementById("admin-users-body"),
+  adminUsersEmpty: document.getElementById("admin-users-empty"),
   datasetTabs: document.getElementById("dataset-tabs"),
   kpiGrid: document.getElementById("kpi-grid"),
   searchPanelTitle: document.getElementById("search-panel-title"),
@@ -210,6 +234,8 @@ const els = {
   aiResultCard: document.getElementById("ai-result-card"),
   aiResultDataset: document.getElementById("ai-result-dataset"),
   aiResultMeta: document.getElementById("ai-result-meta"),
+  aiCopyAnswerBtn: document.getElementById("ai-copy-answer-btn"),
+  aiResultQuestion: document.getElementById("ai-result-question"),
   aiAnswerBody: document.getElementById("ai-answer-body"),
   aiHistorySection: document.getElementById("ai-history-section"),
   aiHistoryList: document.getElementById("ai-history-list"),
@@ -317,6 +343,11 @@ function showLoginView() {
   els.appView.classList.add("hidden");
   els.loginView.classList.remove("hidden");
   els.password.value = "";
+  els.loginForm.classList.remove("hidden");
+  els.registerForm.classList.add("hidden");
+  els.signupToggle.classList.remove("hidden");
+  showError(els.registerError, "");
+  els.registerSuccess.classList.add("hidden");
   closeModal();
 }
 
@@ -334,6 +365,7 @@ async function showAppView(user) {
   els.modeBadge.textContent = badgeText;
   els.userDisplay.textContent = `${user.display_name} (${user.username} · ${roleLabel})`;
   els.importNavBtn.classList.toggle("hidden", !user.can_import);
+  els.usersNavBtn.classList.toggle("hidden", !user.is_admin);
   els.loginView.classList.add("hidden");
   els.appView.classList.remove("hidden");
   showError(els.loginError, "");
@@ -662,6 +694,7 @@ function showSearchView(resetInputs = false) {
     els.searchInput.value = state.q;
   }
   els.aiView.classList.add("hidden");
+  els.usersView.classList.add("hidden");
   els.importView.classList.add("hidden");
   els.resultsView.classList.add("hidden");
   els.searchView.classList.remove("hidden");
@@ -678,6 +711,7 @@ function showResultsView() {
   state.mode = "results";
 
   els.aiView.classList.add("hidden");
+  els.usersView.classList.add("hidden");
   els.importView.classList.add("hidden");
   els.searchView.classList.add("hidden");
   els.resultsView.classList.remove("hidden");
@@ -690,6 +724,7 @@ function showImportView() {
   state.mode = "import";
   closeModal();
   els.aiView.classList.add("hidden");
+  els.usersView.classList.add("hidden");
   els.searchView.classList.add("hidden");
   els.resultsView.classList.add("hidden");
   els.importView.classList.remove("hidden");
@@ -722,19 +757,19 @@ function populateAiDatasets() {
 }
 
 function populateModelSelects(status) {
-  const models = Array.isArray(status.models) ? status.models : [];
-  const defaultModel = status.default_model || status.model || "";
+  const selectedModel = status.account_model || (state.user && state.user.ai_model) || status.default_model || status.model || "";
+  const selectedLabel = status.account_model_label || selectedModel;
+  const models = selectedModel ? [{ id: selectedModel, label: selectedLabel }] : [];
   [els.aiModelSelect, els.importAiModelSelect].forEach((selectEl) => {
-    const prev = selectEl.value;
     selectEl.replaceChildren();
     models.forEach((m) => {
       const opt = document.createElement("option");
       opt.value = m.id;
-      opt.textContent = m.id === defaultModel ? `${m.label}（預設）` : m.label;
+      opt.textContent = m.label;
       selectEl.appendChild(opt);
     });
-    const keep = prev && models.some((m) => m.id === prev);
-    selectEl.value = keep ? prev : defaultModel;
+    selectEl.value = selectedModel;
+    selectEl.disabled = true;
   });
 }
 
@@ -746,67 +781,264 @@ async function loadAiStatus() {
     showLoginView();
     return;
   }
-  if (ok && payload.available) {
+  if (ok) {
     populateModelSelects(payload);
+  }
+  if (ok && payload.available) {
     els.aiStatusBanner.className = "ai-status-banner ready";
     const ver = payload.version ? `版本 ${payload.version}` : "";
-    const modelLabel = payload.default_model_label || payload.model_label || payload.model || "";
-    const extra = [ver, modelLabel ? `預設模型：${modelLabel}` : ""].filter(Boolean).join(" · ");
-    els.aiStatusBanner.textContent = `本機 AGY CLI 已就緒${extra ? `（${extra}）` : ""} — 可於下方選擇其他模型，分析將直接讀取本機唯讀 SQLite 資料並由 AGY 產出結果。`;
+    const modelLabel = payload.account_model_label || payload.account_model || "";
+    const extra = [ver, modelLabel ? `帳號指定模型：${modelLabel}` : ""].filter(Boolean).join(" · ");
+    els.aiStatusBanner.textContent = `本機 AGY CLI 已就緒${extra ? `（${extra}）` : ""} — 模型由管理員依帳號指定。`;
   } else {
     els.aiStatusBanner.className = "ai-status-banner unavailable";
-    els.aiStatusBanner.textContent = "尚未偵測到本機 agy CLI，請確認已安裝於 ~/.local/bin/agy 後再使用。";
+    const model = ok ? `此帳號指定模型：${payload.account_model_label || payload.account_model}。` : "";
+    els.aiStatusBanner.textContent = `${model}尚未偵測到本機 agy CLI，請確認已安裝於 ~/.local/bin/agy 後再使用。`;
   }
 }
 
-function renderFormattedAnswer(text) {
-  els.aiAnswerBody.replaceChildren();
+function addModelOptions(selectEl, models, selectedModel) {
+  selectEl.replaceChildren();
+  models.forEach((model) => {
+    const option = document.createElement("option");
+    option.value = model.id;
+    option.textContent = model.label || model.id;
+    selectEl.appendChild(option);
+  });
+  if (selectedModel && !models.some((model) => model.id === selectedModel)) {
+    const option = document.createElement("option");
+    option.value = selectedModel;
+    option.textContent = selectedModel;
+    selectEl.appendChild(option);
+  }
+  selectEl.value = selectedModel || (models[0] && models[0].id) || "";
+}
+
+function renderAdminUsers() {
+  const roleLabels = { viewer: "查詢員", importer: "匯入員", admin: "管理員" };
+  els.adminUsersBody.replaceChildren();
+  els.adminUsersEmpty.classList.toggle("hidden", state.adminUsers.length > 0);
+  state.adminUsers.forEach((user) => {
+    const row = document.createElement("tr");
+    [user.username, user.display_name, roleLabels[user.role] || user.role].forEach((value) => {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    });
+    const modelCell = document.createElement("td");
+    const modelSelect = document.createElement("select");
+    modelSelect.className = "admin-model-select";
+    modelSelect.setAttribute("aria-label", `${user.username} 使用的模型`);
+    addModelOptions(modelSelect, state.adminModels, user.ai_model);
+    modelSelect.addEventListener("change", async () => {
+      modelSelect.disabled = true;
+      const { ok, payload } = await apiFetch(`/api/admin/users/${user.id}/model`, {
+        method: "POST",
+        body: JSON.stringify({ ai_model: modelSelect.value }),
+      });
+      if (!ok) {
+        els.adminUserMessage.textContent = payload.error || "更新帳號模型失敗";
+        modelSelect.value = user.ai_model;
+      } else {
+        user.ai_model = modelSelect.value;
+        els.adminUserMessage.textContent = `已更新 ${user.username} 的指定模型。`;
+      }
+      modelSelect.disabled = false;
+    });
+    modelCell.appendChild(modelSelect);
+    row.appendChild(modelCell);
+    els.adminUsersBody.appendChild(row);
+  });
+}
+
+async function showUsersView() {
+  if (!state.user || !state.user.is_admin) return;
+  state.mode = "users";
+  closeModal();
+  [els.searchView, els.resultsView, els.importView, els.aiView].forEach((view) => view.classList.add("hidden"));
+  els.usersView.classList.remove("hidden");
+  els.adminUserMessage.textContent = "";
+  const [statusResult, usersResult] = await Promise.all([
+    apiFetch("/api/ai/status", { method: "GET" }),
+    apiFetch("/api/admin/users", { method: "GET" }),
+  ]);
+  if (statusResult.status === 401 || usersResult.status === 401) {
+    showLoginView();
+    return;
+  }
+  if (!usersResult.ok) {
+    els.adminUserMessage.textContent = usersResult.payload.error || "讀取使用者帳號失敗";
+    return;
+  }
+  state.adminModels = statusResult.ok && Array.isArray(statusResult.payload.models)
+    ? statusResult.payload.models
+    : [];
+  addModelOptions(els.adminNewModel, state.adminModels, state.user.ai_model);
+  state.adminUsers = usersResult.payload.users || [];
+  renderAdminUsers();
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*]+\*)/g;
+  let cursor = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > cursor) parent.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+    if (match[1] && match[2]) {
+      const link = document.createElement("a");
+      link.href = match[2];
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = match[1];
+      parent.appendChild(link);
+    } else {
+      const token = match[3];
+      const isStrong = token.startsWith("**") || token.startsWith("__");
+      const node = document.createElement(isStrong ? "strong" : token.startsWith("`") ? "code" : "em");
+      node.textContent = isStrong ? token.slice(2, -2) : token.slice(1, -1);
+      parent.appendChild(node);
+    }
+    cursor = tokenRe.lastIndex;
+  }
+  if (cursor < text.length) parent.appendChild(document.createTextNode(text.slice(cursor)));
+}
+
+function splitMarkdownTableRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+}
+
+function renderFormattedAnswer(text, target = els.aiAnswerBody) {
+  target.replaceChildren();
   const lines = String(text || "").split(/\r?\n/);
-  let currentUl = null;
+  let list = null;
+  let listTag = "";
+  let paragraph = [];
+  let hasContent = false;
 
   const flushList = () => {
-    if (currentUl) {
-      els.aiAnswerBody.appendChild(currentUl);
-      currentUl = null;
-    }
+    if (list) target.appendChild(list);
+    list = null;
+    listTag = "";
   };
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    const p = document.createElement("p");
+    if (!hasContent) p.className = "ai-answer-lead";
+    appendInlineMarkdown(p, paragraph.join(" "));
+    target.appendChild(p);
+    hasContent = true;
+    paragraph = [];
+  };
+  const flushBlocks = () => {
+    flushParagraph();
+    flushList();
+  };
+  const isTableDivider = (line) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
 
-  lines.forEach((rawLine) => {
-    const line = rawLine.trim();
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
     if (!line) {
-      flushList();
-      return;
+      flushBlocks();
+      continue;
     }
-    if (line.startsWith("### ")) {
-      flushList();
-      const h5 = document.createElement("h5");
-      h5.textContent = line.slice(4).trim();
-      els.aiAnswerBody.appendChild(h5);
-      return;
+    if (line.startsWith("```")) {
+      flushBlocks();
+      const codeLines = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = codeLines.join("\n");
+      pre.appendChild(code);
+      target.appendChild(pre);
+      hasContent = true;
+      continue;
     }
-    if (line.startsWith("## ") || line.startsWith("# ")) {
-      flushList();
-      const h4 = document.createElement("h4");
-      h4.textContent = line.replace(/^#{1,2}\s+/, "").trim();
-      els.aiAnswerBody.appendChild(h4);
-      return;
+    if (line.includes("|") && i + 1 < lines.length && isTableDivider(lines[i + 1].trim())) {
+      flushBlocks();
+      const wrap = document.createElement("div");
+      wrap.className = "ai-table-wrap";
+      const table = document.createElement("table");
+      table.className = "ai-markdown-table";
+      const thead = document.createElement("thead");
+      const headRow = document.createElement("tr");
+      splitMarkdownTableRow(line).forEach((value) => {
+        const th = document.createElement("th");
+        appendInlineMarkdown(th, value);
+        headRow.appendChild(th);
+      });
+      thead.appendChild(headRow);
+      table.appendChild(thead);
+      const tbody = document.createElement("tbody");
+      i += 2;
+      while (i < lines.length && lines[i].trim().includes("|")) {
+        const row = document.createElement("tr");
+        splitMarkdownTableRow(lines[i].trim()).forEach((value) => {
+          const td = document.createElement("td");
+          appendInlineMarkdown(td, value);
+          row.appendChild(td);
+        });
+        tbody.appendChild(row);
+        i += 1;
+      }
+      i -= 1;
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      target.appendChild(wrap);
+      hasContent = true;
+      continue;
     }
-    const bulletMatch = line.match(/^(?:[-*•]|\d+\.)\s+(.*)$/);
-    if (bulletMatch) {
-      if (!currentUl) {
-        currentUl = document.createElement("ul");
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      flushBlocks();
+      const element = document.createElement(`h${Math.min(heading[1].length + 1, 5)}`);
+      appendInlineMarkdown(element, heading[2]);
+      target.appendChild(element);
+      hasContent = true;
+      continue;
+    }
+    if (/^(?:---+|\*\*\*+)$/.test(line)) {
+      flushBlocks();
+      target.appendChild(document.createElement("hr"));
+      hasContent = true;
+      continue;
+    }
+    if (line.startsWith("> ")) {
+      flushBlocks();
+      const quote = document.createElement("blockquote");
+      appendInlineMarkdown(quote, line.slice(2));
+      target.appendChild(quote);
+      hasContent = true;
+      continue;
+    }
+    const bullet = line.match(/^(?:[-*•]|(\d+)[.)])\s+(.*)$/);
+    if (bullet) {
+      flushParagraph();
+      const nextTag = bullet[1] ? "ol" : "ul";
+      if (!list || listTag !== nextTag) {
+        flushList();
+        list = document.createElement(nextTag);
+        listTag = nextTag;
       }
       const li = document.createElement("li");
-      li.textContent = bulletMatch[1];
-      currentUl.appendChild(li);
-      return;
+      appendInlineMarkdown(li, bullet[2]);
+      list.appendChild(li);
+      hasContent = true;
+      continue;
     }
     flushList();
-    const p = document.createElement("p");
-    p.textContent = line;
-    els.aiAnswerBody.appendChild(p);
-  });
-  flushList();
+    paragraph.push(line);
+  }
+  flushBlocks();
+  if (!target.childElementCount) {
+    const empty = document.createElement("p");
+    empty.className = "ai-answer-empty";
+    empty.textContent = "AI 沒有回傳文字內容。";
+    target.appendChild(empty);
+  }
 }
 
 function renderAiHistory() {
@@ -831,7 +1063,7 @@ function renderAiHistory() {
 
     const aEl = document.createElement("div");
     aEl.className = "ai-history-a";
-    aEl.textContent = entry.answer;
+    renderFormattedAnswer(entry.answer, aEl);
 
     card.appendChild(qEl);
     card.appendChild(metaEl);
@@ -846,6 +1078,7 @@ async function showAiView() {
   els.searchView.classList.add("hidden");
   els.resultsView.classList.add("hidden");
   els.importView.classList.add("hidden");
+  els.usersView.classList.add("hidden");
   els.aiView.classList.remove("hidden");
   showError(els.aiError, "");
   await refreshCustomDatasets();
@@ -1722,6 +1955,74 @@ els.loginForm.addEventListener("submit", async (e) => {
   }
 });
 
+els.signupToggle.addEventListener("click", () => {
+  showError(els.registerError, "");
+  els.registerSuccess.classList.add("hidden");
+  els.loginForm.classList.add("hidden");
+  els.signupToggle.classList.add("hidden");
+  els.registerForm.classList.remove("hidden");
+  els.registerUsername.focus();
+});
+
+document.getElementById("register-cancel").addEventListener("click", () => {
+  els.registerForm.classList.add("hidden");
+  els.loginForm.classList.remove("hidden");
+  els.signupToggle.classList.remove("hidden");
+});
+
+els.registerForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  showError(els.registerError, "");
+  els.registerSuccess.classList.add("hidden");
+  els.registerSubmit.disabled = true;
+  try {
+    const { ok, payload } = await apiFetch("/api/register", {
+      method: "POST",
+      body: JSON.stringify({
+        username: els.registerUsername.value.trim(),
+        display_name: els.registerDisplayName.value.trim(),
+        password: els.registerPassword.value,
+      }),
+    });
+    if (!ok) {
+      showError(els.registerError, payload.error || "建立帳號失敗");
+      return;
+    }
+    els.registerPassword.value = "";
+    els.registerSuccess.textContent = "帳號已建立，請返回登入。新帳號會以查詢員權限和系統預設模型建立。";
+    els.registerSuccess.classList.remove("hidden");
+  } finally {
+    els.registerSubmit.disabled = false;
+  }
+});
+
+els.adminCreateUserForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  els.adminUserMessage.textContent = "";
+  els.adminCreateUserSubmit.disabled = true;
+  try {
+    const { ok, payload } = await apiFetch("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify({
+        username: els.adminNewUsername.value.trim(),
+        display_name: els.adminNewDisplayName.value.trim(),
+        password: els.adminNewPassword.value,
+        role: els.adminNewRole.value,
+        ai_model: els.adminNewModel.value,
+      }),
+    });
+    if (!ok) {
+      els.adminUserMessage.textContent = payload.error || "建立帳號失敗";
+      return;
+    }
+    els.adminCreateUserForm.reset();
+    els.adminUserMessage.textContent = "帳號已建立。";
+    await showUsersView();
+  } finally {
+    els.adminCreateUserSubmit.disabled = false;
+  }
+});
+
 els.logoutBtn.addEventListener("click", async () => {
   await apiFetch("/api/logout", { method: "POST", body: "{}" });
   showLoginView();
@@ -1743,6 +2044,14 @@ els.aiNavBtn.addEventListener("click", () => {
   showAiView();
 });
 
+els.usersNavBtn.addEventListener("click", () => {
+  showUsersView();
+});
+
+els.usersBackHomeBtn.addEventListener("click", () => {
+  showSearchView(false);
+});
+
 els.aiBackHomeBtn.addEventListener("click", () => {
   showSearchView(false);
 });
@@ -1757,6 +2066,18 @@ els.aiQuickButtons.forEach((btn) => {
 els.aiClearBtn.addEventListener("click", () => {
   els.aiQuestionInput.value = "";
   showError(els.aiError, "");
+});
+
+els.aiCopyAnswerBtn.addEventListener("click", async () => {
+  if (!state.latestAiAnswer) return;
+  const originalText = els.aiCopyAnswerBtn.textContent;
+  try {
+    await navigator.clipboard.writeText(state.latestAiAnswer);
+    els.aiCopyAnswerBtn.textContent = "已複製";
+    window.setTimeout(() => { els.aiCopyAnswerBtn.textContent = originalText; }, 1400);
+  } catch (_) {
+    showError(els.aiError, "無法存取剪貼簿，請手動選取回答文字複製");
+  }
 });
 
 els.aiForm.addEventListener("submit", async (e) => {
@@ -1786,8 +2107,10 @@ els.aiForm.addEventListener("submit", async (e) => {
     }
 
     els.aiResultDataset.textContent = `資料表：${payload.dataset_label || dataset}`;
-    els.aiResultMeta.textContent = `已分析 ${payload.sampled_rows ?? 0} / ${payload.row_count ?? 0} 筆 · 耗時 ${((payload.elapsed_ms || 0) / 1000).toFixed(1)} 秒 · 模型：${payload.model_label || payload.model || "預設"}`;
-    renderFormattedAnswer(payload.answer || "");
+    els.aiResultMeta.textContent = `取樣 ${payload.sampled_rows ?? 0} / ${payload.row_count ?? 0} 筆 · ${((payload.elapsed_ms || 0) / 1000).toFixed(1)} 秒 · ${payload.model_label || payload.model || "預設模型"}`;
+    els.aiResultQuestion.textContent = question;
+    state.latestAiAnswer = payload.answer || "";
+    renderFormattedAnswer(state.latestAiAnswer);
     els.aiResultCard.classList.remove("hidden");
 
     state.aiHistory.unshift({
@@ -1968,7 +2291,7 @@ els.importAnalyzeBtn.addEventListener("click", async () => {
 });
 
 els.importUseAi.addEventListener("change", () => {
-  els.importAiModelSelect.disabled = !els.importUseAi.checked;
+  els.importAiModelSelect.disabled = true;
 });
 
 els.importReanalyzeAiBtn.addEventListener("click", async () => {

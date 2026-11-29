@@ -77,6 +77,14 @@ def init_db(db_path: str = DEFAULT_DB_PATH, reset: bool = False) -> None:
     with _connect(db_path) as conn:
         conn.executescript(schema_sql)
 
+        user_cols = {
+            row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+        }
+        if "ai_model" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN ai_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen-medium'"
+            )
+
         existing_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(imported_datasets)").fetchall()

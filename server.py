@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import re
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,7 +20,7 @@ from ai_analyst import (
     AgyExecutionError,
     AgyUnavailableError,
 )
-from auth import create_session, delete_session, get_user_by_session, verify_password
+from auth import create_session, delete_session, get_user_by_session, hash_password, verify_password
 from excel_importer import (
     MAX_UPLOAD_BYTES,
     SAFE_TABLE_RE,
@@ -38,6 +39,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 SESSION_COOKIE_NAME = "session_id"
 SESSION_TTL_SECONDS = 24 * 60 * 60
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{3,32}$")
 MAX_BODY_BYTES = 64 * 1024
 STAGING_TTL_SECONDS = 30 * 60
 STAGING_MAX_ITEMS = 20
@@ -140,6 +142,8 @@ def _user_with_permissions(user: Dict[str, Any]) -> Dict[str, Any]:
         "display_name": user["display_name"],
         "role": user["role"],
         "can_import": user["role"] in ("importer", "admin"),
+        "ai_model": user.get("ai_model") or ai_analyst.DEFAULT_AGY_MODEL,
+        "is_admin": user["role"] == "admin",
     }
 
 
@@ -297,7 +301,7 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
 
         with self._open_db() as conn:
             row = conn.execute(
-                "SELECT id, username, display_name, password_hash, role FROM users WHERE username = ?",
+                "SELECT id, username, display_name, password_hash, role, ai_model FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
             if row is None or not verify_password(password, row["password_hash"]):
@@ -311,6 +315,7 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
                     "username": row["username"],
                     "display_name": row["display_name"],
                     "role": row["role"],
+                    "ai_model": row["ai_model"],
                 }
             )
 
@@ -322,6 +327,113 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
             {"authenticated": True, "user": user_payload},
             extra_headers=[("Set-Cookie", cookie_value)],
         )
+
+    def _handle_register(self) -> None:
+        data, err = self._read_json_body()
+        if err is not None or data is None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": err or "無效請求"})
+            return
+        username = str(data.get("username", "")).strip()
+        display_name = str(data.get("display_name", "")).strip() or username
+        password = str(data.get("password", ""))
+        if not USERNAME_RE.fullmatch(username):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "帳號需為 3 至 32 個英數字、底線、句點或連字號"})
+            return
+        if len(password) < 8 or len(password) > 256:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "密碼長度需為 8 至 256 個字元"})
+            return
+        if len(display_name) > 80:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "顯示名稱不可超過 80 個字元"})
+            return
+        try:
+            with self._open_db() as conn:
+                conn.execute(
+                    "INSERT INTO users (username, display_name, password_hash, role, ai_model) VALUES (?, ?, ?, 'viewer', ?)",
+                    (username, display_name, hash_password(password), ai_analyst.DEFAULT_AGY_MODEL),
+                )
+                conn.commit()
+        except sqlite3.IntegrityError:
+            self._send_json(HTTPStatus.CONFLICT, {"error": "此帳號已被使用"})
+            return
+        self._send_json(HTTPStatus.CREATED, {"ok": True, "message": "帳號已建立，請使用新帳號登入"})
+
+    def _handle_admin_users(self) -> None:
+        with self._open_db() as conn:
+            user = self._require_auth(conn)
+            if user is None:
+                return
+            if not user["is_admin"]:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "只有管理員可以管理使用者帳號"})
+                return
+            rows = conn.execute(
+                "SELECT id, username, display_name, role, ai_model FROM users ORDER BY id"
+            ).fetchall()
+        self._send_json(HTTPStatus.OK, {"users": [dict(row) for row in rows]})
+
+    def _handle_admin_create_user(self) -> None:
+        with self._open_db() as conn:
+            user = self._require_auth(conn)
+            if user is None:
+                return
+            if not user["is_admin"]:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "只有管理員可以建立帳號"})
+                return
+        data, err = self._read_json_body()
+        if err is not None or data is None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": err or "無效請求"})
+            return
+        username = str(data.get("username", "")).strip()
+        display_name = str(data.get("display_name", "")).strip() or username
+        password = str(data.get("password", ""))
+        role = str(data.get("role", "viewer"))
+        model = str(data.get("ai_model", "")).strip() or ai_analyst.DEFAULT_AGY_MODEL
+        if not USERNAME_RE.fullmatch(username):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "帳號需為 3 至 32 個英數字、底線、句點或連字號"})
+            return
+        if len(password) < 8 or len(password) > 256:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "密碼長度需為 8 至 256 個字元"})
+            return
+        if len(display_name) > 80 or role not in ("viewer", "importer", "admin"):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "顯示名稱或角色設定無效"})
+            return
+        if model not in {item["id"] for item in ai_analyst.list_agy_models()}:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "指定的模型目前不可用"})
+            return
+        try:
+            with self._open_db() as conn:
+                conn.execute(
+                    "INSERT INTO users (username, display_name, password_hash, role, ai_model) VALUES (?, ?, ?, ?, ?)",
+                    (username, display_name, hash_password(password), role, model),
+                )
+                conn.commit()
+        except sqlite3.IntegrityError:
+            self._send_json(HTTPStatus.CONFLICT, {"error": "此帳號已被使用"})
+            return
+        self._send_json(HTTPStatus.CREATED, {"ok": True})
+
+    def _handle_admin_user_model(self, user_id: int) -> None:
+        with self._open_db() as conn:
+            actor = self._require_auth(conn)
+            if actor is None:
+                return
+            if not actor["is_admin"]:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "只有管理員可以指定帳號模型"})
+                return
+        data, err = self._read_json_body()
+        if err is not None or data is None:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": err or "無效請求"})
+            return
+        model = str(data.get("ai_model", "")).strip()
+        if model not in {item["id"] for item in ai_analyst.list_agy_models()}:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "指定的模型目前不可用"})
+            return
+        with self._open_db() as conn:
+            cur = conn.execute("UPDATE users SET ai_model = ? WHERE id = ?", (model, user_id))
+            conn.commit()
+        if not cur.rowcount:
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "找不到使用者帳號"})
+            return
+        self._send_json(HTTPStatus.OK, {"ok": True})
 
     def _handle_logout(self) -> None:
         token = self._get_session_token()
@@ -815,7 +927,7 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
 
         upload_id = str(data.get("upload_id", "")).strip()
         sheet_name = str(data.get("sheet_name", "")).strip()
-        model = str(data.get("model", "")).strip() or None
+        model = user["ai_model"]
         staged = self.server.get_staged_upload(upload_id, user["id"])
         if staged is None:
             self._send_json(
@@ -1130,13 +1242,22 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
 
     def _handle_ai_status(self) -> None:
         with self._open_db() as conn:
-            if self._require_auth(conn) is None:
+            user = self._require_auth(conn)
+            if user is None:
                 return
-        self._send_json(HTTPStatus.OK, ai_analyst.get_agy_status())
+        status = ai_analyst.get_agy_status()
+        try:
+            model, label = ai_analyst.resolve_model(user["ai_model"])
+        except ValueError:
+            model, label = ai_analyst.DEFAULT_AGY_MODEL, ai_analyst.get_model_label()
+        status["account_model"] = model
+        status["account_model_label"] = label
+        self._send_json(HTTPStatus.OK, status)
 
     def _handle_ai_ask(self) -> None:
         with self._open_db() as conn:
-            if self._require_auth(conn) is None:
+            user = self._require_auth(conn)
+            if user is None:
                 return
 
         data, err = self._read_json_body()
@@ -1146,7 +1267,7 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
 
         dataset_key = str(data.get("dataset", "")).strip()
         question = str(data.get("question", "")).strip()
-        model = str(data.get("model", "")).strip() or None
+        model = user["ai_model"]
 
         try:
             result = ai_analyst.ask_dataset(
@@ -1212,6 +1333,10 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
             self._handle_me()
             return
 
+        if path == "/api/admin/users":
+            self._handle_admin_users()
+            return
+
         if path == "/api/products":
             self._handle_products(parse_qs(parsed.query))
             return
@@ -1258,6 +1383,19 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
+
+        if path == "/api/register":
+            self._handle_register()
+            return
+
+        if path == "/api/admin/users":
+            self._handle_admin_create_user()
+            return
+
+        match = re.fullmatch(r"/api/admin/users/(\d+)/model", path)
+        if match:
+            self._handle_admin_user_model(int(match.group(1)))
+            return
 
         if path == "/api/login":
             self._handle_login()

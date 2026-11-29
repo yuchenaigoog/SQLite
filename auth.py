@@ -75,7 +75,7 @@ def get_user_by_session(conn: sqlite3.Connection, token: str) -> Optional[Dict[s
         return None
     row = conn.execute(
         """
-        SELECT u.id, u.username, u.display_name, u.role, s.expires_at
+        SELECT u.id, u.username, u.display_name, u.role, u.ai_model, s.expires_at
         FROM sessions AS s
         JOIN users AS u ON u.id = s.user_id
         WHERE s.token = ?
@@ -103,6 +103,7 @@ def get_user_by_session(conn: sqlite3.Connection, token: str) -> Optional[Dict[s
         "username": row["username"],
         "display_name": row["display_name"],
         "role": row["role"],
+        "ai_model": row["ai_model"],
     }
 
 
