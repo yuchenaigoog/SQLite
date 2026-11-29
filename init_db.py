@@ -84,6 +84,10 @@ def init_db(db_path: str = DEFAULT_DB_PATH, reset: bool = False) -> None:
             conn.execute(
                 "ALTER TABLE users ADD COLUMN ai_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen-medium'"
             )
+        if "account_status" not in user_cols:
+            conn.execute(
+                "ALTER TABLE users ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'"
+            )
 
         existing_cols = {
             row["name"]

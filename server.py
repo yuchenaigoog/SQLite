@@ -301,11 +301,17 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
 
         with self._open_db() as conn:
             row = conn.execute(
-                "SELECT id, username, display_name, password_hash, role, ai_model FROM users WHERE username = ?",
+                "SELECT id, username, display_name, password_hash, role, ai_model, account_status FROM users WHERE username = ?",
                 (username,),
             ).fetchone()
             if row is None or not verify_password(password, row["password_hash"]):
                 self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "帳號或密碼錯誤"})
+                return
+            if row["account_status"] != "active":
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "帳號正在等待管理員審核開通，請稍後再試。", "code": "ACCOUNT_PENDING"},
+                )
                 return
 
             token = create_session(conn, row["id"], ttl_hours=24)
@@ -348,14 +354,17 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
         try:
             with self._open_db() as conn:
                 conn.execute(
-                    "INSERT INTO users (username, display_name, password_hash, role, ai_model) VALUES (?, ?, ?, 'viewer', ?)",
+                    "INSERT INTO users (username, display_name, password_hash, role, ai_model, account_status) VALUES (?, ?, ?, 'viewer', ?, 'pending')",
                     (username, display_name, hash_password(password), ai_analyst.DEFAULT_AGY_MODEL),
                 )
                 conn.commit()
         except sqlite3.IntegrityError:
             self._send_json(HTTPStatus.CONFLICT, {"error": "此帳號已被使用"})
             return
-        self._send_json(HTTPStatus.CREATED, {"ok": True, "message": "帳號已建立，請使用新帳號登入"})
+        self._send_json(
+            HTTPStatus.CREATED,
+            {"ok": True, "account_status": "pending", "message": "帳號申請已送出，管理員審核開通後即可登入。"},
+        )
 
     def _handle_admin_users(self) -> None:
         with self._open_db() as conn:
@@ -366,7 +375,7 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "只有管理員可以管理使用者帳號"})
                 return
             rows = conn.execute(
-                "SELECT id, username, display_name, role, ai_model FROM users ORDER BY id"
+                "SELECT id, username, display_name, role, ai_model, account_status FROM users ORDER BY CASE account_status WHEN 'pending' THEN 0 ELSE 1 END, id"
             ).fetchall()
         self._send_json(HTTPStatus.OK, {"users": [dict(row) for row in rows]})
 
@@ -402,7 +411,7 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
         try:
             with self._open_db() as conn:
                 conn.execute(
-                    "INSERT INTO users (username, display_name, password_hash, role, ai_model) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT INTO users (username, display_name, password_hash, role, ai_model, account_status) VALUES (?, ?, ?, ?, ?, 'active')",
                     (username, display_name, hash_password(password), role, model),
                 )
                 conn.commit()
@@ -434,6 +443,29 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "找不到使用者帳號"})
             return
         self._send_json(HTTPStatus.OK, {"ok": True})
+
+    def _handle_admin_approve_user(self, user_id: int) -> None:
+        with self._open_db() as conn:
+            actor = self._require_auth(conn)
+            if actor is None:
+                return
+            if not actor["is_admin"]:
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "只有管理員可以開通使用者帳號"})
+                return
+            row = conn.execute(
+                "SELECT account_status FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if row is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "找不到使用者帳號"})
+                return
+            if row["account_status"] == "active":
+                self._send_json(HTTPStatus.OK, {"ok": True, "already_active": True})
+                return
+            conn.execute(
+                "UPDATE users SET account_status = 'active' WHERE id = ?", (user_id,)
+            )
+            conn.commit()
+        self._send_json(HTTPStatus.OK, {"ok": True, "already_active": False})
 
     def _handle_logout(self) -> None:
         token = self._get_session_token()
@@ -1395,6 +1427,11 @@ class PortalRequestHandler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/admin/users/(\d+)/model", path)
         if match:
             self._handle_admin_user_model(int(match.group(1)))
+            return
+
+        match = re.fullmatch(r"/api/admin/users/(\d+)/approve", path)
+        if match:
+            self._handle_admin_approve_user(int(match.group(1)))
             return
 
         if path == "/api/login":

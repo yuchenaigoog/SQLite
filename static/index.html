@@ -43,7 +43,7 @@
           <input id="register-password" type="password" minlength="8" maxlength="256" autocomplete="new-password" required>
         </div>
         <div id="register-error" class="alert-error hidden" role="alert"></div>
-        <div id="register-success" class="alert-success hidden" role="status"></div>
+        <div id="register-success" class="alert-warning hidden" role="status"></div>
         <button id="register-submit" type="submit" class="btn btn-primary btn-full">建立查詢帳號</button>
         <button id="register-cancel" type="button" class="btn btn-ghost btn-full">返回登入</button>
       </form>
@@ -70,7 +70,7 @@
           <button id="home-btn" type="button" class="btn btn-secondary btn-sm">回查詢首頁</button>
           <button id="ai-nav-btn" type="button" class="btn btn-secondary btn-sm">AI 智慧分析</button>
           <button id="import-nav-btn" type="button" class="btn btn-primary btn-sm hidden">Excel 資料匯入</button>
-          <button id="users-nav-btn" type="button" class="btn btn-secondary btn-sm hidden">使用者帳號</button>
+          <button id="users-nav-btn" type="button" class="btn btn-secondary btn-sm hidden">使用者帳號 <span id="users-nav-count" class="nav-count hidden"></span></button>
           <span id="user-display" class="user-pill"></span>
           <button id="logout-btn" type="button" class="btn btn-secondary btn-sm">登出</button>
         </div>
@@ -125,7 +125,7 @@
           <button id="users-back-home-btn" type="button" class="btn btn-secondary btn-sm">← 回到查詢首頁</button>
         </div>
         <section class="panel user-admin-panel">
-          <h3>建立帳號</h3>
+          <h3>管理員建立並開通帳號</h3>
           <form id="admin-create-user-form" class="user-admin-form" novalidate>
             <div class="form-group">
               <label for="admin-new-username">帳號</label>
@@ -153,15 +153,16 @@
             </div>
             <div class="user-admin-actions">
               <div id="admin-user-message" class="form-message" role="status"></div>
-              <button id="admin-create-user-submit" type="submit" class="btn btn-primary">建立帳號</button>
+              <button id="admin-create-user-submit" type="submit" class="btn btn-primary">建立並開通</button>
             </div>
           </form>
         </section>
         <section class="panel user-admin-panel">
           <h3>現有帳號</h3>
+          <div id="admin-pending-banner" class="pending-review-banner hidden" role="status"></div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>帳號</th><th>顯示名稱</th><th>角色</th><th>指定模型</th></tr></thead>
+              <thead><tr><th>帳號</th><th>顯示名稱</th><th>角色</th><th>開通狀態</th><th>指定模型</th><th>操作</th></tr></thead>
               <tbody id="admin-users-body"></tbody>
             </table>
           </div>

@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL DEFAULT 'viewer',
     ai_model TEXT NOT NULL DEFAULT 'gemini-4-hydrogen-medium',
+    account_status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 

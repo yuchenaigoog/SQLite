@@ -126,6 +126,7 @@ const els = {
   aiNavBtn: document.getElementById("ai-nav-btn"),
   importNavBtn: document.getElementById("import-nav-btn"),
   usersNavBtn: document.getElementById("users-nav-btn"),
+  usersNavCount: document.getElementById("users-nav-count"),
   userDisplay: document.getElementById("user-display"),
   logoutBtn: document.getElementById("logout-btn"),
   searchView: document.getElementById("search-view"),
@@ -144,6 +145,7 @@ const els = {
   adminCreateUserSubmit: document.getElementById("admin-create-user-submit"),
   adminUsersBody: document.getElementById("admin-users-body"),
   adminUsersEmpty: document.getElementById("admin-users-empty"),
+  adminPendingBanner: document.getElementById("admin-pending-banner"),
   datasetTabs: document.getElementById("dataset-tabs"),
   kpiGrid: document.getElementById("kpi-grid"),
   searchPanelTitle: document.getElementById("search-panel-title"),
@@ -348,6 +350,8 @@ function showLoginView() {
   els.signupToggle.classList.remove("hidden");
   showError(els.registerError, "");
   els.registerSuccess.classList.add("hidden");
+  els.loginError.classList.remove("alert-warning");
+  els.loginError.classList.add("alert-error");
   closeModal();
 }
 
@@ -372,6 +376,7 @@ async function showAppView(user) {
 
   await refreshCustomDatasets();
   showSearchView(true);
+  if (user.is_admin) await refreshAdminPendingCount();
 }
 
 async function refreshCustomDatasets() {
@@ -814,10 +819,29 @@ function addModelOptions(selectEl, models, selectedModel) {
   selectEl.value = selectedModel || (models[0] && models[0].id) || "";
 }
 
+function updateAdminPendingCount() {
+  const count = state.adminUsers.filter((user) => user.account_status === "pending").length;
+  els.usersNavCount.textContent = String(count);
+  els.usersNavCount.classList.toggle("hidden", count === 0);
+  els.adminPendingBanner.classList.toggle("hidden", count === 0);
+  els.adminPendingBanner.textContent = count
+    ? `有 ${count} 個帳號等待審核。確認申請後，按下「開通」即可讓使用者登入。`
+    : "目前沒有待審核帳號。";
+}
+
+async function refreshAdminPendingCount() {
+  const { ok, payload } = await apiFetch("/api/admin/users", { method: "GET" });
+  if (ok) {
+    state.adminUsers = payload.users || [];
+    updateAdminPendingCount();
+  }
+}
+
 function renderAdminUsers() {
   const roleLabels = { viewer: "查詢員", importer: "匯入員", admin: "管理員" };
   els.adminUsersBody.replaceChildren();
   els.adminUsersEmpty.classList.toggle("hidden", state.adminUsers.length > 0);
+  updateAdminPendingCount();
   state.adminUsers.forEach((user) => {
     const row = document.createElement("tr");
     [user.username, user.display_name, roleLabels[user.role] || user.role].forEach((value) => {
@@ -825,6 +849,15 @@ function renderAdminUsers() {
       cell.textContent = value;
       row.appendChild(cell);
     });
+    const statusCell = document.createElement("td");
+    statusCell.className = "account-status-cell";
+    const statusBadge = document.createElement("span");
+    const isPending = user.account_status === "pending";
+    statusBadge.className = `badge ${isPending ? "badge-warning" : "badge-success"}`;
+    statusBadge.textContent = isPending ? "待審核" : "已開通";
+    statusCell.appendChild(statusBadge);
+    row.appendChild(statusCell);
+
     const modelCell = document.createElement("td");
     const modelSelect = document.createElement("select");
     modelSelect.className = "admin-model-select";
@@ -847,6 +880,35 @@ function renderAdminUsers() {
     });
     modelCell.appendChild(modelSelect);
     row.appendChild(modelCell);
+
+    const actionCell = document.createElement("td");
+    actionCell.className = "account-action-cell";
+    if (isPending) {
+      const approveBtn = document.createElement("button");
+      approveBtn.type = "button";
+      approveBtn.className = "btn btn-primary btn-sm";
+      approveBtn.textContent = "開通";
+      approveBtn.setAttribute("aria-label", `審核並開通 ${user.username}`);
+      approveBtn.addEventListener("click", async () => {
+        if (!window.confirm(`確認審核並開通「${user.username}」？`)) return;
+        approveBtn.disabled = true;
+        const { ok, payload } = await apiFetch(`/api/admin/users/${user.id}/approve`, {
+          method: "POST",
+          body: "{}",
+        });
+        if (!ok) {
+          els.adminUserMessage.textContent = payload.error || "開通帳號失敗";
+          approveBtn.disabled = false;
+          return;
+        }
+        await showUsersView();
+        els.adminUserMessage.textContent = `已開通 ${user.username}，使用者現在可以登入。`;
+      });
+      actionCell.appendChild(approveBtn);
+    } else {
+      actionCell.textContent = "—";
+    }
+    row.appendChild(actionCell);
     els.adminUsersBody.appendChild(row);
   });
 }
@@ -1946,6 +2008,13 @@ els.loginForm.addEventListener("submit", async (e) => {
       body: JSON.stringify({ username, password }),
     });
     if (!ok || !payload.user) {
+      if (payload.code === "ACCOUNT_PENDING") {
+        els.loginError.classList.remove("alert-error");
+        els.loginError.classList.add("alert-warning");
+      } else {
+        els.loginError.classList.remove("alert-warning");
+        els.loginError.classList.add("alert-error");
+      }
       showError(els.loginError, payload.error || "登入失敗，請檢查帳號密碼");
       return;
     }
@@ -1989,7 +2058,7 @@ els.registerForm.addEventListener("submit", async (e) => {
       return;
     }
     els.registerPassword.value = "";
-    els.registerSuccess.textContent = "帳號已建立，請返回登入。新帳號會以查詢員權限和系統預設模型建立。";
+    els.registerSuccess.textContent = "申請已送出，等待管理員審核開通。通過後即可使用此帳號登入。";
     els.registerSuccess.classList.remove("hidden");
   } finally {
     els.registerSubmit.disabled = false;
@@ -2016,8 +2085,8 @@ els.adminCreateUserForm.addEventListener("submit", async (e) => {
       return;
     }
     els.adminCreateUserForm.reset();
-    els.adminUserMessage.textContent = "帳號已建立。";
     await showUsersView();
+    els.adminUserMessage.textContent = "帳號已建立並立即開通。";
   } finally {
     els.adminCreateUserSubmit.disabled = false;
   }
